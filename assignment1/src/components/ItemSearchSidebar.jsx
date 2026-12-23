@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import Decimal from 'decimal.js'
-import { AlertCircle, Loader2, PackageOpen, Plus, Search, X } from 'lucide-react'
+import { AlertCircle, Barcode, Loader2, PackageOpen, Plus, Search, X } from 'lucide-react'
 import { useItemSearch } from '../hooks/useItemSearch.js'
 import { getItemPrimaryQty, usePosStore } from '../store/usePosStore.js'
 import { formatINR, formatMixedStock } from '../lib/format.js'
@@ -35,9 +35,14 @@ const SearchItemRow = memo(function SearchItemRow({ item, readOnly, onAdd }) {
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-slate-900">{item.name}</p>
-          <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-            {item.id} · {item.barcode}
-          </p>
+          <p className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
+          <span>{item.id}</span>
+          <span className="text-slate-300">·</span>
+          <span className="inline-flex items-center gap-1">
+            <Barcode size={12} />
+            <span>{item.barcode}</span>
+          </span>
+        </p>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
             <span className="font-semibold text-slate-900">
               {formatINR(item.rate)}

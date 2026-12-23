@@ -192,55 +192,79 @@ export const usePosStore = create((set, get) => ({
    * When `unit` changes without an explicit `rate` override, dynamically converts
    * `rate` using the row's `primaryRate` and `conversion` (Decimal half-up to 2dp).
    */
-  updateRow: (rowId, patch) =>
-    set((state) => {
-      if (state.readOnly) return state
-      const existing = state.rowsById[rowId]
-      if (!existing) return state
+updateRow: (rowId, patch) =>
+  set((state) => {
+    if (state.readOnly) return state
+    const existing = state.rowsById[rowId]
+    if (!existing) return state
 
-      const nextUnit = patch.unit ?? existing.unit
-      const unitChanged = patch.unit !== undefined && patch.unit !== existing.unit
-      const conversion = toNonNegativeDecimal(patch.conversion ?? existing.conversion)
+    const nextUnit = patch.unit ?? existing.unit
+    const unitChanged = patch.unit !== undefined && patch.unit !== existing.unit
+    const conversion = toNonNegativeDecimal(
+      patch.conversion ?? existing.conversion
+    )
 
-      let nextPrimaryRate =
-        existing.primaryRate !== undefined ? String(existing.primaryRate) : String(existing.rate)
+    let nextPrimaryRate =
+      existing.primaryRate !== undefined
+        ? String(existing.primaryRate)
+        : String(existing.rate)
 
       // Keep primaryRate in sync when the user edits rate while in primary unit.
-      if (patch.rate !== undefined && nextUnit === 'primary') {
-        nextPrimaryRate = String(patch.rate)
-      }
+    if (patch.rate !== undefined && nextUnit === 'primary') {
+      nextPrimaryRate = String(patch.rate)
+    }
 
-      let resolvedRate = patch.rate !== undefined ? String(patch.rate) : existing.rate
-      if (unitChanged && patch.rate === undefined && conversion.gt(1)) {
-        const basePrimary = toNonNegativeDecimal(nextPrimaryRate)
-        if (nextUnit === 'secondary') {
-          resolvedRate = basePrimary
-            .div(conversion)
-            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-            .toString()
-        } else {
-          resolvedRate = basePrimary
-            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-            .toString()
-        }
+    let resolvedRate = patch.rate !== undefined ? String(patch.rate) : existing.rate
+    if (unitChanged && patch.rate === undefined && conversion.gt(1)) {
+      const basePrimary = toNonNegativeDecimal(nextPrimaryRate)
+      if (nextUnit === 'secondary') {
+        resolvedRate = basePrimary
+          .div(conversion)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          .toString()
+      } else {
+        resolvedRate = basePrimary
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          .toString()
       }
+    }
 
-      const updated = {
-        ...existing,
-        ...patch,
-        rowId: existing.rowId,
-        unit: nextUnit,
-        rate: resolvedRate,
-        primaryRate: nextPrimaryRate,
-      }
-      return {
-        rowsById: {
-          ...state.rowsById,
-          [rowId]: updated,
-        },
-        isDirty: true,
-      }
-    }),
+    const updated = {
+      ...existing,
+      ...patch,
+      rowId: existing.rowId,
+      unit: nextUnit,
+      rate: resolvedRate,
+      primaryRate: nextPrimaryRate,
+    }
+
+    // Discount validation
+    const discountType = updated.discountType
+    const discountValue = toNonNegativeDecimal(updated.discountValue)
+    const originalRate = toNonNegativeDecimal(updated.rate)
+
+    if (discountType === 'percent') {
+      // Maximum discount is 100%.
+      updated.discountValue = discountValue.gt(100)
+        ? '100'
+        : discountValue.toString()
+    }
+
+    if (discountType === 'amount') {
+      // Discount cannot exceed the original unit price.
+      updated.discountValue = discountValue.gt(originalRate)
+        ? originalRate.toString()
+        : discountValue.toString()
+    }
+
+    return {
+      rowsById: {
+        ...state.rowsById,
+        [rowId]: updated,
+      },
+      isDirty: true,
+    }
+  }),
 
   removeRow: (rowId) =>
     set((state) => {

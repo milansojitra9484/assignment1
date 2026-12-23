@@ -123,7 +123,7 @@ export function BarcodeScanner() {
         >
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
-            Scanned <strong className="font-medium">{lastScanned.name}</strong> (
+           Latest scanned <strong className="font-medium">{lastScanned.name}</strong> (
             <span className="font-mono">{lastScanned.barcode}</span>)
           </span>
         </div>
