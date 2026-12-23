@@ -62,20 +62,45 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     expect(screen.queryByText(/CGST:/)).toBeNull()
   })
 
-  it('keeps rate unchanged when switching unit and recalculates cess for secondary unit', async () => {
-    usePosStore.getState().addItemManual(DRINK)
+  it('converts rate dynamically on unit switch and recalculates GST, cess, and totals immediately', async () => {
+    // Assam Tea: 1 Box = 12 Pcs, ₹120/Box -> ₹10/Pcs, GST 5%
+    usePosStore.getState().addItemManual(TEA)
     render(<Harness />)
 
-    const unitSelect = screen.getByLabelText('Unit for Soft Drink')
-    fireEvent.change(unitSelect, { target: { value: 'secondary' } })
+    const teaUnit = screen.getByLabelText('Unit for Assam Tea')
+    // 1 Box = 120 + 6 GST = 126
+    expect(screen.getByTestId('bill-grand-total').textContent).toBe('₹126')
 
-    const rowId = usePosStore.getState().rowOrder[0]
-    expect(usePosStore.getState().rowsById[rowId]).toMatchObject({
+    // Box -> Pcs: rate becomes 10, taxable 10, GST 0.50, exact 10.50 -> grand 11 (+0.50)
+    fireEvent.change(teaUnit, { target: { value: 'secondary' } })
+    const teaRowId = usePosStore.getState().rowOrder[0]
+    expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
       unit: 'secondary',
-      rate: '960',
+      rate: '10',
     })
+    expect(screen.getByTestId('cart-row-ITM-0001').textContent).toContain('₹10.50')
+    expect(screen.getByTestId('bill-grand-total').textContent).toBe('₹11')
 
-    // 1 secondary out of 24 with ₹12 cess/primary -> ₹0.50 cess
+    // Pcs -> Box: rate restores to 120, grand total returns to 126
+    fireEvent.change(teaUnit, { target: { value: 'primary' } })
+    expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
+      unit: 'primary',
+      rate: '120',
+    })
+    expect(screen.getByTestId('bill-grand-total').textContent).toBe('₹126')
+
+    // Soft Drink: 1 Crate = 24 Bottle, ₹960/Crate -> ₹40/Bottle, ₹12 cess/Crate -> ₹0.50 cess/Bottle
+    act(() => {
+      usePosStore.getState().addItemManual(DRINK)
+    })
+    fireEvent.change(screen.getByLabelText('Unit for Soft Drink'), {
+      target: { value: 'secondary' },
+    })
+    const drinkRowId = usePosStore.getState().rowOrder[1]
+    expect(usePosStore.getState().rowsById[drinkRowId]).toMatchObject({
+      unit: 'secondary',
+      rate: '40',
+    })
     expect(screen.getByTestId('cart-row-ITM-0002').textContent).toContain('₹0.50')
   })
 
@@ -157,9 +182,13 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     usePosStore.getState().addItemManual(DRINK) // stock = 5
     render(<Harness debounceMs={0} />)
 
-    const qtyInput = screen.getByLabelText('Quantity for Soft Drink')
-    fireEvent.change(qtyInput, { target: { value: '2' } }) // slow -> ok
-    fireEvent.change(qtyInput, { target: { value: '8' } }) // fast -> insufficient
+    // Trigger store-level updates (e.g. from async scan/backend change) to test
+    // out-of-order checkStock race protection directly.
+    act(() => {
+      const rowId = usePosStore.getState().rowOrder[0]
+      usePosStore.getState().updateRow(rowId, { qty: '2' }) // slow -> ok
+      usePosStore.getState().updateRow(rowId, { qty: '8' }) // fast -> insufficient
+    })
 
     await waitFor(() => {
       expect(screen.getByText('Available: 5 Crate')).not.toBeNull()
@@ -172,6 +201,55 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
 
     expect(screen.getByText('Available: 5 Crate')).not.toBeNull()
     expect(usePosStore.getState().stockByItemId[DRINK.id].status).toBe('insufficient')
+  })
+
+  it('caps typed quantity and unit switches at available stock (primary & secondary)', async () => {
+    // Assam Tea has 20 Box stock in mockApi (1 Box = 12 Pcs -> 240 Pcs max)
+    usePosStore.getState().addItemManual({ ...TEA, stock: 20 })
+    render(<Harness debounceMs={0} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('In stock (20 Box)')).not.toBeNull()
+    })
+
+    const qtyInput = screen.getByLabelText('Quantity for Assam Tea')
+    const unitSelect = screen.getByLabelText('Unit for Assam Tea')
+
+    // Typing 25 Box caps to 20 Box
+    fireEvent.change(qtyInput, { target: { value: '25' } })
+    expect(qtyInput.value).toBe('20')
+    expect(screen.getByText('Max: 20 Box')).not.toBeNull()
+
+    // Switch to Pcs: typing 300 caps to 240 Pcs
+    fireEvent.change(unitSelect, { target: { value: 'secondary' } })
+    fireEvent.change(qtyInput, { target: { value: '300' } })
+    expect(qtyInput.value).toBe('240')
+    expect(screen.getByText('Max: 240 Pcs')).not.toBeNull()
+
+    // Switching back from 240 Pcs -> Box caps to 20 Box
+    fireEvent.change(unitSelect, { target: { value: 'primary' } })
+    expect(qtyInput.value).toBe('20')
+  })
+
+  it('caps multi-row typed quantity so combined primary stock never exceeds available', async () => {
+    usePosStore.getState().replaceRowsBulk([
+      { ...TEA, stock: 20 },
+      { ...TEA, stock: 20 },
+    ])
+    const [r0, r1] = usePosStore.getState().rowOrder
+    usePosStore.getState().updateRow(r0, { qty: '15' })
+
+    render(<Harness debounceMs={0} />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText('In stock (20 Box)')).toHaveLength(2)
+    })
+
+    const qtyInputs = screen.getAllByLabelText('Quantity for Assam Tea')
+    // Row 0 already uses 15 -> typing 10 in row 1 caps row 1 to 5
+    fireEvent.change(qtyInputs[1], { target: { value: '10' } })
+    expect(usePosStore.getState().rowsById[r1].qty).toBe('5')
+    expect(usePosStore.getState().rowsById[r0].qty).toBe('15')
   })
 
   it('shows Retry when stock check fails and recovers cleanly on click', async () => {

@@ -48,6 +48,11 @@ const makeCartRow = (item, overrides = {}) => ({
   unit: overrides.unit ?? 'primary',
   qty: overrides.qty !== undefined ? String(overrides.qty) : '1',
   rate: overrides.rate !== undefined ? String(overrides.rate) : String(item.rate ?? 0),
+  primaryRate:
+    overrides.primaryRate !== undefined
+      ? String(overrides.primaryRate)
+      : String(item.rate ?? 0),
+  stock: typeof item.stock === 'number' ? item.stock : undefined,
   discountType: overrides.discountType ?? null, // 'percent' | 'amount' | null
   discountValue:
     overrides.discountValue !== undefined ? String(overrides.discountValue) : '0',
@@ -77,6 +82,30 @@ export function hasItemInCart(rowOrder, rowsById, itemId) {
     if (rowsById[rowId]?.itemId === itemId) return true
   }
   return false
+}
+
+/**
+ * Pure helper: computes the maximum allowed quantity for `rowId` in its
+ * target `unit` so total primary qty across all rows never exceeds `available`.
+ * Uses Decimal.ROUND_DOWN to guarantee the capped qty never exceeds stock.
+ */
+export function getMaxQtyForRow(rowOrder, rowsById, rowId, availableStock, targetUnit) {
+  const row = rowsById[rowId]
+  if (!row || availableStock === null || availableStock === undefined) return null
+  const available = toNonNegativeDecimal(availableStock)
+  const totalPrimary = getItemPrimaryQty(rowOrder, rowsById, row.itemId)
+  const thisRowPrimary = toPrimaryQty(row.qty, row.unit, row.conversion)
+  const otherRowsPrimary = totalPrimary.minus(thisRowPrimary)
+  const allowedPrimary = Decimal.max(ZERO, available.minus(otherRowsPrimary))
+  const unit = targetUnit ?? row.unit
+  const conversion = toNonNegativeDecimal(row.conversion)
+  const allowedInUnit =
+    unit === 'secondary' && conversion.gt(0)
+      ? allowedPrimary.mul(conversion)
+      : allowedPrimary
+  // Guard tiny repeating decimal residue (e.g. 239.99999999 -> 240).
+  const snapped = allowedInUnit.toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+  return snapped.toDecimalPlaces(4, Decimal.ROUND_DOWN)
 }
 
 /**
@@ -137,10 +166,20 @@ export const usePosStore = create((set, get) => ({
 
   /**
    * Manually adds an item from the catalog sidebar.
-   * Merges into an existing primary-unit row (incrementing qty by 1 without
-   * overwriting manual edits), or creates a new primary-unit row.
+   * Enforces live remaining stock when `item.stock` is known so users cannot
+   * add more primary units than available from item search.
    */
-  addItemManual: (item) => set((state) => upsertPrimaryRow(state, item)),
+  addItemManual: (item) =>
+    set((state) => {
+      if (state.readOnly) return state
+      if (typeof item.stock === 'number') {
+        const itemId = item.id ?? item.itemId
+        const inCart = getItemPrimaryQty(state.rowOrder, state.rowsById, itemId)
+        const remaining = toNonNegativeDecimal(item.stock).minus(inCart)
+        if (remaining.lt(1)) return state
+      }
+      return upsertPrimaryRow(state, item)
+    }),
 
   /**
    * Commits a barcode scan against the LATEST store state.
@@ -150,14 +189,50 @@ export const usePosStore = create((set, get) => ({
 
   /**
    * Updates ONLY the targeted row so the other 199 CartRow instances skip re-rendering.
-   * Changing `unit` intentionally does NOT auto-change `rate`.
+   * When `unit` changes without an explicit `rate` override, dynamically converts
+   * `rate` using the row's `primaryRate` and `conversion` (Decimal half-up to 2dp).
    */
   updateRow: (rowId, patch) =>
     set((state) => {
       if (state.readOnly) return state
       const existing = state.rowsById[rowId]
       if (!existing) return state
-      const updated = { ...existing, ...patch, rowId: existing.rowId }
+
+      const nextUnit = patch.unit ?? existing.unit
+      const unitChanged = patch.unit !== undefined && patch.unit !== existing.unit
+      const conversion = toNonNegativeDecimal(patch.conversion ?? existing.conversion)
+
+      let nextPrimaryRate =
+        existing.primaryRate !== undefined ? String(existing.primaryRate) : String(existing.rate)
+
+      // Keep primaryRate in sync when the user edits rate while in primary unit.
+      if (patch.rate !== undefined && nextUnit === 'primary') {
+        nextPrimaryRate = String(patch.rate)
+      }
+
+      let resolvedRate = patch.rate !== undefined ? String(patch.rate) : existing.rate
+      if (unitChanged && patch.rate === undefined && conversion.gt(1)) {
+        const basePrimary = toNonNegativeDecimal(nextPrimaryRate)
+        if (nextUnit === 'secondary') {
+          resolvedRate = basePrimary
+            .div(conversion)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            .toString()
+        } else {
+          resolvedRate = basePrimary
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            .toString()
+        }
+      }
+
+      const updated = {
+        ...existing,
+        ...patch,
+        rowId: existing.rowId,
+        unit: nextUnit,
+        rate: resolvedRate,
+        primaryRate: nextPrimaryRate,
+      }
       return {
         rowsById: {
           ...state.rowsById,

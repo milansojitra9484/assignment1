@@ -34,6 +34,42 @@ export function formatQty(value, maxDecimals = 4) {
 }
 
 /**
+ * Formats a primary-unit stock quantity into clean whole mixed units
+ * (e.g. 4.958333 Crate with 1:24 Bottle -> "4 Crate, 23 Bottle").
+ */
+export function formatMixedStock(
+  primaryValue,
+  primaryUnit = '',
+  secondaryUnit = null,
+  conversion = 1,
+) {
+  try {
+    const qty =
+      primaryValue instanceof Decimal ? primaryValue : new Decimal(primaryValue || 0)
+    if (!qty.isFinite() || qty.lte(0)) return `0 ${primaryUnit}`.trim()
+
+    const conv = Number(conversion) || 1
+    if (!secondaryUnit || conv <= 1) {
+      return `${formatQty(qty, 2)} ${primaryUnit}`.trim()
+    }
+
+    const totalSecondary = qty.mul(conv).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+    const wholePrimary = totalSecondary.divToInt(conv)
+    const remSecondary = totalSecondary.mod(conv)
+
+    if (wholePrimary.gt(0) && remSecondary.gt(0)) {
+      return `${wholePrimary.toString()} ${primaryUnit}, ${remSecondary.toString()} ${secondaryUnit}`
+    }
+    if (wholePrimary.gt(0)) {
+      return `${wholePrimary.toString()} ${primaryUnit}`
+    }
+    return `${remSecondary.toString()} ${secondaryUnit}`
+  } catch {
+    return `0 ${primaryUnit}`.trim()
+  }
+}
+
+/**
  * Checks whether a raw quantity input represents a valid strictly-positive number.
  * Blank, "abc", negative, 0, incomplete "1.", or non-finite values return false.
  */

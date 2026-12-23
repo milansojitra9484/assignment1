@@ -1,9 +1,110 @@
+import { memo } from 'react'
+import Decimal from 'decimal.js'
 import { AlertCircle, Loader2, PackageOpen, Plus, Search, X } from 'lucide-react'
 import { useItemSearch } from '../hooks/useItemSearch.js'
-import { usePosStore } from '../store/usePosStore.js'
-import { formatINR } from '../lib/format.js'
+import { getItemPrimaryQty, usePosStore } from '../store/usePosStore.js'
+import { formatINR, formatMixedStock } from '../lib/format.js'
 
 const SCROLL_THRESHOLD_PX = 80
+
+/**
+ * Memoized catalog row subscribing only to its own item's total primary qty
+ * string (primitive equality prevents sibling re-renders while typing in cart).
+ */
+const SearchItemRow = memo(function SearchItemRow({ item, readOnly, onAdd }) {
+  const inCartPrimaryStr = usePosStore((state) =>
+    getItemPrimaryQty(state.rowOrder, state.rowsById, item.id).toString(),
+  )
+
+  const inCartQty = new Decimal(inCartPrimaryStr || 0)
+  const totalStock = new Decimal(Math.max(0, Number(item.stock) || 0))
+  const remainingDecimal = Decimal.max(0, totalStock.minus(inCartQty))
+  const outOfStock = remainingDecimal.lte(0)
+  const cannotAddOne = remainingDecimal.lt(1)
+  const disabled = readOnly || cannotAddOne
+
+  return (
+    <li>
+      <div
+        data-testid={`search-item-${item.id}`}
+        className={
+          outOfStock
+            ? 'flex w-full items-start justify-between gap-2 rounded-md border border-amber-200 bg-amber-50/40 p-2.5 text-left opacity-80'
+            : 'group flex w-full items-start justify-between gap-2 rounded-md border border-slate-200 bg-white p-2.5 text-left transition hover:border-slate-400 hover:bg-slate-50'
+        }
+      >
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-900">{item.name}</p>
+          <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+            {item.id} · {item.barcode}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+            <span className="font-semibold text-slate-900">
+              {formatINR(item.rate)}
+            </span>
+            <span>/{item.primaryUnit}</span>
+            <span>GST {item.gstRate}%</span>
+            {item.secondaryUnit && (
+              <span className="text-slate-500">
+                1:{item.conversion} {item.secondaryUnit}
+              </span>
+            )}
+            <span
+              data-testid={`search-stock-${item.id}`}
+              className={
+                outOfStock
+                  ? 'rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800'
+                  : 'rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700'
+              }
+            >
+              {outOfStock
+                ? 'Out of stock'
+                : `Stock: ${formatMixedStock(
+                    remainingDecimal,
+                    item.primaryUnit,
+                    item.secondaryUnit,
+                    item.conversion,
+                  )}`}
+            </span>
+            {inCartQty.gt(0) && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                {formatMixedStock(
+                  inCartQty,
+                  item.primaryUnit,
+                  item.secondaryUnit,
+                  item.conversion,
+                )}{' '}
+                in cart
+              </span>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label={
+            outOfStock
+              ? `${item.name} out of stock`
+              : cannotAddOne
+                ? `${item.name} insufficient stock for 1 ${item.primaryUnit}`
+                : `Add ${item.name}`
+          }
+          title={
+            outOfStock
+              ? 'Out of stock'
+              : cannotAddOne
+                ? `Less than 1 ${item.primaryUnit} left`
+                : 'Add to cart'
+          }
+          disabled={disabled}
+          onClick={() => onAdd(item)}
+          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-slate-900 hover:bg-slate-900 hover:text-white disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-slate-100 disabled:hover:text-slate-300"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  )
+})
 
 export function ItemSearchSidebar() {
   const addItemManual = usePosStore((state) => state.addItemManual)
@@ -34,7 +135,7 @@ export function ItemSearchSidebar() {
   return (
     <aside
       aria-label="Item catalog search"
-      className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-slate-50 lg:w-96"
+      className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50 xl:w-80"
     >
       <div className="border-b border-slate-200 bg-white p-3">
         <label
@@ -132,55 +233,14 @@ export function ItemSearchSidebar() {
 
         {status === 'success' && items.length > 0 && (
           <ul className="space-y-1.5">
-            {items.map((item) => {
-              const outOfStock = item.stock <= 0
-              return (
-                <li key={item.id}>
-                  <div
-                    className="group flex w-full items-start justify-between gap-2 rounded-md border border-slate-200 bg-white p-2.5 text-left transition hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-slate-900">
-                        {item.name}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                        {item.id} · {item.barcode}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
-                        <span className="font-semibold text-slate-900">
-                          {formatINR(item.rate)}
-                        </span>
-                        <span>/{item.primaryUnit}</span>
-                        <span>GST {item.gstRate}%</span>
-                        {item.secondaryUnit && (
-                          <span className="text-slate-500">
-                            1:{item.conversion} {item.secondaryUnit}
-                          </span>
-                        )}
-                        <span
-                          className={
-                            outOfStock
-                              ? 'rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800'
-                              : 'rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700'
-                          }
-                        >
-                          {outOfStock ? 'Out of stock' : `Stock: ${item.stock}`}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`Add ${item.name}`}
-                      disabled={readOnly}
-                      onClick={() => addItemManual(item)}
-                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-slate-900 hover:bg-slate-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
+            {items.map((item) => (
+              <SearchItemRow
+                key={item.id}
+                item={item}
+                readOnly={readOnly}
+                onAdd={addItemManual}
+              />
+            ))}
           </ul>
         )}
 

@@ -209,4 +209,84 @@ describe('Phase 3: Item search sidebar', () => {
       )
     })
   })
+
+  it('shows Out of stock and disables the add button when stock is 0', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('LED Bulb 9W')).not.toBeNull()
+    })
+
+    const outOfStockBtn = screen.getByLabelText('LED Bulb 9W out of stock')
+    expect(outOfStockBtn.disabled).toBe(true)
+    expect(screen.getAllByText('Out of stock').length).toBeGreaterThan(0)
+
+    fireEvent.click(outOfStockBtn)
+    expect(usePosStore.getState().rowOrder).toHaveLength(0)
+  })
+
+  it('decreases remaining stock live in search items, disables + at 0, and restores on remove', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Soft Drink')).not.toBeNull()
+    })
+
+    // Soft Drink starts with stock 5 Crate
+    expect(screen.getByTestId('search-stock-ITM-0002').textContent).toBe(
+      'Stock: 5 Crate',
+    )
+
+    const addDrinkBtn = screen.getByLabelText('Add Soft Drink')
+    fireEvent.click(addDrinkBtn)
+    expect(screen.getByTestId('search-stock-ITM-0002').textContent).toBe(
+      'Stock: 4 Crate',
+    )
+
+    // Switching cart row to 1 Bottle displays clean whole mixed units (no decimals)
+    const firstRowId = usePosStore.getState().rowOrder[0]
+    act(() => {
+      usePosStore.getState().updateRow(firstRowId, { unit: 'secondary', qty: '1' })
+    })
+    expect(screen.getByTestId('search-stock-ITM-0002').textContent).toBe(
+      'Stock: 4 Crate, 23 Bottle',
+    )
+
+    // Reset to primary and add 4 more until remaining stock reaches 0
+    act(() => {
+      usePosStore.getState().updateRow(firstRowId, { unit: 'primary', qty: '1' })
+    })
+    fireEvent.click(addDrinkBtn)
+    fireEvent.click(addDrinkBtn)
+    fireEvent.click(addDrinkBtn)
+    fireEvent.click(addDrinkBtn)
+
+    expect(screen.getByTestId('search-stock-ITM-0002').textContent).toBe('Out of stock')
+    const disabledBtn = screen.getByLabelText('Soft Drink out of stock')
+    expect(disabledBtn.disabled).toBe(true)
+
+    // Store guard also blocks adding beyond available stock
+    usePosStore.getState().addItemManual({
+      id: 'ITM-0002',
+      name: 'Soft Drink',
+      barcode: '2000000000028',
+      primaryUnit: 'Crate',
+      secondaryUnit: 'Bottle',
+      conversion: 24,
+      rate: 960,
+      gstRate: 28,
+      cessPerPrimary: 12,
+      stock: 5,
+    })
+    const rowId = usePosStore.getState().rowOrder[0]
+    expect(usePosStore.getState().rowsById[rowId].qty).toBe('5')
+
+    // Removing the cart row restores stock immediately in sidebar
+    act(() => {
+      usePosStore.getState().removeRow(rowId)
+    })
+    expect(screen.getByTestId('search-stock-ITM-0002').textContent).toBe(
+      'Stock: 5 Crate',
+    )
+  })
 })

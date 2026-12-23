@@ -4,7 +4,7 @@ import {
   getItemPrimaryQty,
   usePosStore,
 } from '../store/usePosStore.js'
-import { formatINR, isValidPositiveQty } from '../lib/format.js'
+import { formatINR, formatMixedStock, isValidPositiveQty } from '../lib/format.js'
 
 const TEA = {
   id: 'ITM-0001',
@@ -69,16 +69,40 @@ describe('usePosStore — normalized cart & 200-row sibling stability', () => {
     expect(after.isDirty).toBe(true)
   })
 
-  it('does not auto-change rate when changing unit', () => {
+  it('converts rate dynamically when switching between primary and secondary units', () => {
     const store = usePosStore.getState()
-    store.addItemManual(TEA)
-    const rowId = usePosStore.getState().rowOrder[0]
+    store.addItemManual(TEA) // 1 Box = 12 Pcs, rate = 120
+    const teaRowId = usePosStore.getState().rowOrder[0]
 
-    store.updateRow(rowId, { unit: 'secondary' })
+    // Box -> Pcs: 120 / 12 = 10
+    store.updateRow(teaRowId, { unit: 'secondary' })
+    expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
+      unit: 'secondary',
+      rate: '10',
+      primaryRate: '120',
+    })
 
-    const row = usePosStore.getState().rowsById[rowId]
-    expect(row.unit).toBe('secondary')
-    expect(row.rate).toBe('120')
+    // Pcs -> Box: restores 120
+    store.updateRow(teaRowId, { unit: 'primary' })
+    expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
+      unit: 'primary',
+      rate: '120',
+    })
+
+    // Custom primary rate 150 -> Pcs 12.5 -> Box 150 (no rounding drift)
+    store.updateRow(teaRowId, { rate: '150' })
+    store.updateRow(teaRowId, { unit: 'secondary' })
+    expect(usePosStore.getState().rowsById[teaRowId].rate).toBe('12.5')
+    store.updateRow(teaRowId, { unit: 'primary' })
+    expect(usePosStore.getState().rowsById[teaRowId].rate).toBe('150')
+
+    // Soft Drink: 1 Crate = 24 Bottle, rate = 960 -> 40 -> 960
+    store.addItemManual(DRINK)
+    const drinkRowId = usePosStore.getState().rowOrder[1]
+    store.updateRow(drinkRowId, { unit: 'secondary' })
+    expect(usePosStore.getState().rowsById[drinkRowId].rate).toBe('40')
+    store.updateRow(drinkRowId, { unit: 'primary' })
+    expect(usePosStore.getState().rowsById[drinkRowId].rate).toBe('960')
   })
 
   it('increments existing primary row on scan without overwriting manual edits', () => {
@@ -313,7 +337,7 @@ describe('usePosStore — payments, save state, hold restore, and helpers', () =
     expect(restored.readOnly).toBe(false)
   })
 
-  it('validates quantities and formats INR cleanly', () => {
+  it('validates quantities, formats INR, and formats mixed Box/Pcs stock cleanly', () => {
     expect(isValidPositiveQty('2')).toBe(true)
     expect(isValidPositiveQty('0.5')).toBe(true)
     expect(isValidPositiveQty('')).toBe(false)
@@ -322,5 +346,26 @@ describe('usePosStore — payments, save state, hold restore, and helpers', () =
     expect(isValidPositiveQty('1.')).toBe(false)
     expect(isValidPositiveQty('abc')).toBe(false)
     expect(formatINR(1234.5)).toBe('₹1,234.50')
+
+    // Assam Tea: 20 Boxes, 1 Box = 12 Pcs
+    const store = usePosStore.getState()
+    store.addItemManual(TEA)
+    const rowId = usePosStore.getState().rowOrder[0]
+    const afterOneBox = getItemPrimaryQty(
+      usePosStore.getState().rowOrder,
+      usePosStore.getState().rowsById,
+      TEA.id,
+    )
+    expect(formatMixedStock(20 - afterOneBox.toNumber(), 'Box', 'Pcs', 12)).toBe('19 Box')
+
+    store.updateRow(rowId, { unit: 'secondary', qty: '1' })
+    const afterOnePc = getItemPrimaryQty(
+      usePosStore.getState().rowOrder,
+      usePosStore.getState().rowsById,
+      TEA.id,
+    )
+    expect(formatMixedStock(20 - afterOnePc.toNumber(), 'Box', 'Pcs', 12)).toBe(
+      '19 Box, 11 Pcs',
+    )
   })
 })

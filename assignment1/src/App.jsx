@@ -13,9 +13,9 @@ function App() {
       <Header />
       <div className="flex min-h-0 flex-1">
         <ItemSearchSidebar />
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <BarcodeScanner />
-          <div className="min-h-0 flex-1 p-3">
+          <div className="min-h-0 flex-1 overflow-hidden p-3">
             <CartTable />
           </div>
           <BillTotals />

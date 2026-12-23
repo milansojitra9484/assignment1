@@ -1,8 +1,13 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { usePosStore, useRowCalculation } from '../store/usePosStore.js'
+import {
+  getMaxQtyForRow,
+  usePosStore,
+  useRowCalculation,
+} from '../store/usePosStore.js'
+import { toNonNegativeDecimal } from '../calculateBill.js'
 import { retryStockCheck } from '../hooks/useStockChecks.js'
-import { formatINR, isValidPositiveQty } from '../lib/format.js'
+import { formatINR, formatQty, isValidPositiveQty } from '../lib/format.js'
 
 /**
  * Isolated, memoized cart row.
@@ -10,6 +15,8 @@ import { formatINR, isValidPositiveQty } from '../lib/format.js'
  * own single-line calculation so editing row #42 never re-renders the other 199 rows.
  */
 export const CartRow = memo(function CartRow({ rowId }) {
+  const [maxNotice, setMaxNotice] = useState(null)
+
   const row = usePosStore((state) => state.rowsById[rowId])
   const placeOfSupply = usePosStore((state) => state.placeOfSupply)
   const readOnly = usePosStore((state) => state.readOnly)
@@ -30,53 +37,137 @@ export const CartRow = memo(function CartRow({ rowId }) {
   const isStockError = stock?.status === 'error'
   const isStockPending = stock?.status === 'pending'
   const gstTotal = calc.cgst + calc.sgst + calc.igst
+  const hasIssue = isInsufficient || isStockError
+  const knownAvailable =
+    stock?.available !== null && stock?.available !== undefined
+      ? stock.available
+      : row.stock
+
+  const activeUnitLabel =
+    row.unit === 'secondary' && row.secondaryUnit ? row.secondaryUnit : row.primaryUnit
+
+  const handleQtyChange = (rawValue) => {
+    const state = usePosStore.getState()
+    const currentRow = state.rowsById[rowId]
+    if (!currentRow) return
+
+    const liveAvailable =
+      state.stockByItemId[currentRow.itemId]?.available ?? currentRow.stock
+
+    if (liveAvailable !== null && liveAvailable !== undefined) {
+      const trimmed = rawValue.trim()
+      if (trimmed !== '' && /^\d*\.?\d+$/.test(trimmed)) {
+        const entered = toNonNegativeDecimal(trimmed)
+        const maxAllowed = getMaxQtyForRow(
+          state.rowOrder,
+          state.rowsById,
+          rowId,
+          liveAvailable,
+          currentRow.unit,
+        )
+        if (maxAllowed !== null && entered.gt(maxAllowed)) {
+          const cappedStr = formatQty(maxAllowed, 4)
+          setMaxNotice(`Max: ${cappedStr} ${activeUnitLabel}`)
+          updateRow(rowId, { qty: cappedStr })
+          return
+        }
+      }
+    }
+
+    setMaxNotice(null)
+    updateRow(rowId, { qty: rawValue })
+  }
+
+  const handleUnitChange = (nextUnit) => {
+    const state = usePosStore.getState()
+    const currentRow = state.rowsById[rowId]
+    if (!currentRow) return
+
+    const liveAvailable =
+      state.stockByItemId[currentRow.itemId]?.available ?? currentRow.stock
+
+    if (liveAvailable !== null && liveAvailable !== undefined) {
+      const maxAllowed = getMaxQtyForRow(
+        state.rowOrder,
+        state.rowsById,
+        rowId,
+        liveAvailable,
+        nextUnit,
+      )
+      const currentQty = toNonNegativeDecimal(currentRow.qty)
+      if (maxAllowed !== null && currentQty.gt(maxAllowed)) {
+        const cappedStr = formatQty(maxAllowed, 4)
+        const nextLabel =
+          nextUnit === 'secondary' && currentRow.secondaryUnit
+            ? currentRow.secondaryUnit
+            : currentRow.primaryUnit
+        setMaxNotice(`Max: ${cappedStr} ${nextLabel}`)
+        updateRow(rowId, { unit: nextUnit, qty: cappedStr })
+        return
+      }
+    }
+
+    setMaxNotice(null)
+    updateRow(rowId, { unit: nextUnit })
+  }
 
   return (
     <tr
       data-testid={`cart-row-${row.itemId}`}
       className={
-        isInsufficient || isStockError
+        hasIssue
           ? 'border-b border-slate-200 bg-red-50/40 align-top'
           : 'border-b border-slate-200 bg-white align-top hover:bg-slate-50/60'
       }
     >
-      {/* Item + stock status */}
-      <td className="min-w-52 px-3 py-2.5">
-        <div className="text-sm font-medium text-slate-900">{row.name}</div>
-        <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+      {/* Sticky Item column so name & stock stay visible during horizontal scroll */}
+      <td
+        className={
+          hasIssue
+            ? 'sticky left-0 z-[1] min-w-[168px] max-w-[220px] border-r border-slate-100 bg-red-50 px-2.5 py-2'
+            : 'sticky left-0 z-[1] min-w-[168px] max-w-[220px] border-r border-slate-100 bg-white px-2.5 py-2'
+        }
+      >
+        <div className="truncate text-xs font-semibold text-slate-900" title={row.name}>
+          {row.name}
+        </div>
+        <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
           {row.itemId} · {row.barcode}
         </div>
         {row.secondaryUnit && (
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[10px] text-slate-500">
             1 {row.primaryUnit} = {row.conversion} {row.secondaryUnit}
           </div>
         )}
 
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
           {isStockPending && (
             <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-sky-700">
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              Checking stock...
+              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+              Checking...
             </span>
           )}
 
           {stock?.status === 'ok' && (
             <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
-              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+              <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
               In stock ({stock.available} {row.primaryUnit})
             </span>
           )}
 
           {isInsufficient && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900">
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
                 Available: {stock.available} {row.primaryUnit}
               </span>
               <button
                 type="button"
                 disabled={readOnly}
-                onClick={() => reduceRowToAvailableStock(rowId)}
+                onClick={() => {
+                  setMaxNotice(null)
+                  reduceRowToAvailableStock(rowId)
+                }}
                 className="rounded border border-amber-400 bg-white px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Reduce this row
@@ -85,9 +176,9 @@ export const CartRow = memo(function CartRow({ rowId }) {
           )}
 
           {isStockError && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 font-medium text-red-800">
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
                 {stock.error || 'Stock check failed'}
               </span>
               <button
@@ -104,50 +195,60 @@ export const CartRow = memo(function CartRow({ rowId }) {
         </div>
       </td>
 
-      {/* Quantity */}
-      <td className="w-24 px-2 py-2.5">
+      {/* Quantity (capped to available stock on user input & unit switch) */}
+      <td className="w-[74px] px-1.5 py-2">
         <input
           type="text"
           inputMode="decimal"
           aria-label={`Quantity for ${row.name}`}
           disabled={readOnly}
           value={row.qty}
-          onChange={(e) => updateRow(rowId, { qty: e.target.value })}
+          title={
+            knownAvailable !== undefined
+              ? `Available: ${knownAvailable} ${row.primaryUnit}`
+              : undefined
+          }
+          onChange={(e) => handleQtyChange(e.target.value)}
           className={
-            qtyValid
-              ? 'w-20 rounded border border-slate-300 px-2 py-1 text-right text-sm tabular-nums focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100'
-              : 'w-20 rounded border border-red-400 bg-red-50 px-2 py-1 text-right text-sm tabular-nums text-red-800 focus:border-red-600 focus:outline-none focus:ring-1 focus:ring-red-600 disabled:bg-slate-100'
+            qtyValid && !isInsufficient
+              ? 'w-16 rounded border border-slate-300 px-1.5 py-1 text-right text-xs tabular-nums focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100'
+              : 'w-16 rounded border border-red-400 bg-red-50 px-1.5 py-1 text-right text-xs tabular-nums text-red-800 focus:border-red-600 focus:outline-none focus:ring-1 focus:ring-red-600 disabled:bg-slate-100'
           }
         />
         {!qtyValid && (
-          <p className="mt-1 text-[10px] font-medium text-red-600">
+          <p className="mt-0.5 text-[10px] font-medium leading-tight text-red-600">
             Invalid (counts as 0)
+          </p>
+        )}
+        {qtyValid && maxNotice && (
+          <p className="mt-0.5 text-[10px] font-medium leading-tight text-amber-700">
+            {maxNotice}
           </p>
         )}
       </td>
 
-      {/* Unit — changing unit never auto-changes rate */}
-      <td className="w-28 px-2 py-2.5">
+      {/* Unit — dynamically converts rate & clamps qty if exceeding stock */}
+      <td className="w-[82px] px-1.5 py-2">
         {row.secondaryUnit ? (
           <select
             aria-label={`Unit for ${row.name}`}
             disabled={readOnly}
             value={row.unit}
-            onChange={(e) => updateRow(rowId, { unit: e.target.value })}
-            className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100"
+            onChange={(e) => handleUnitChange(e.target.value)}
+            className="w-full rounded border border-slate-300 bg-white px-1 py-1 text-xs focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100"
           >
             <option value="primary">{row.primaryUnit}</option>
             <option value="secondary">{row.secondaryUnit}</option>
           </select>
         ) : (
-          <span className="inline-block px-1.5 py-1 text-xs text-slate-700">
+          <span className="inline-block px-1 py-1 text-xs text-slate-700">
             {row.primaryUnit}
           </span>
         )}
       </td>
 
       {/* Rate per selected unit */}
-      <td className="w-24 px-2 py-2.5">
+      <td className="w-[78px] px-1.5 py-2">
         <input
           type="text"
           inputMode="decimal"
@@ -155,12 +256,15 @@ export const CartRow = memo(function CartRow({ rowId }) {
           disabled={readOnly}
           value={row.rate}
           onChange={(e) => updateRow(rowId, { rate: e.target.value })}
-          className="w-20 rounded border border-slate-300 px-2 py-1 text-right text-sm tabular-nums focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100"
+          className="w-[68px] rounded border border-slate-300 px-1.5 py-1 text-right text-xs tabular-nums focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100"
         />
+        <div className="mt-0.5 text-right text-[10px] text-slate-400">
+          /{activeUnitLabel}
+        </div>
       </td>
 
       {/* Discount type + value */}
-      <td className="w-36 px-2 py-2.5">
+      <td className="w-[116px] px-1.5 py-2">
         <div className="flex items-center gap-1">
           <select
             aria-label={`Discount type for ${row.name}`}
@@ -173,7 +277,7 @@ export const CartRow = memo(function CartRow({ rowId }) {
                 ...(nextType === null ? { discountValue: '0' } : {}),
               })
             }}
-            className="rounded border border-slate-300 bg-white px-1 py-1 text-xs focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
+            className="rounded border border-slate-300 bg-white px-1 py-1 text-[11px] focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
           >
             <option value="none">None</option>
             <option value="percent">%</option>
@@ -186,7 +290,7 @@ export const CartRow = memo(function CartRow({ rowId }) {
             disabled={readOnly || row.discountType === null}
             value={row.discountValue}
             onChange={(e) => updateRow(rowId, { discountValue: e.target.value })}
-            className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right text-xs tabular-nums focus:border-slate-900 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+            className="w-12 rounded border border-slate-300 px-1 py-1 text-right text-[11px] tabular-nums focus:border-slate-900 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
           />
         </div>
         {calc.discount > 0 && (
@@ -197,7 +301,7 @@ export const CartRow = memo(function CartRow({ rowId }) {
       </td>
 
       {/* Tax mode */}
-      <td className="w-24 px-2 py-2.5">
+      <td className="w-[68px] px-1.5 py-2">
         <select
           aria-label={`Tax mode for ${row.name}`}
           disabled={readOnly}
@@ -205,7 +309,7 @@ export const CartRow = memo(function CartRow({ rowId }) {
           onChange={(e) =>
             updateRow(rowId, { taxInclusive: e.target.value === 'inclusive' })
           }
-          className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
+          className="w-full rounded border border-slate-300 bg-white px-1 py-1 text-[11px] focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
         >
           <option value="exclusive">Excl.</option>
           <option value="inclusive">Incl.</option>
@@ -213,28 +317,28 @@ export const CartRow = memo(function CartRow({ rowId }) {
       </td>
 
       {/* GST */}
-      <td className="w-28 px-2 py-2.5 text-right text-xs tabular-nums">
+      <td className="w-[96px] px-1.5 py-2 text-right text-[11px] tabular-nums">
         <div className="font-medium text-slate-800">{formatINR(gstTotal)}</div>
-        <div className="text-[10px] text-slate-500">
+        <div className="text-[10px] leading-tight text-slate-500">
           {row.gstRate}%{' '}
           {placeOfSupply === 'inter'
             ? `(I ${calc.igst.toFixed(2)})`
-            : `(C ${calc.cgst.toFixed(2)} + S ${calc.sgst.toFixed(2)})`}
+            : `(C ${calc.cgst.toFixed(2)}+S ${calc.sgst.toFixed(2)})`}
         </div>
       </td>
 
       {/* Cess */}
-      <td className="w-20 px-2 py-2.5 text-right text-xs tabular-nums text-slate-700">
+      <td className="w-[64px] px-1.5 py-2 text-right text-[11px] tabular-nums text-slate-700">
         {formatINR(calc.cess)}
       </td>
 
       {/* Line Total */}
-      <td className="w-24 px-2 py-2.5 text-right text-sm font-semibold tabular-nums text-slate-900">
+      <td className="w-[82px] px-1.5 py-2 text-right text-xs font-semibold tabular-nums text-slate-900">
         {formatINR(calc.total)}
       </td>
 
       {/* Remove */}
-      <td className="w-12 px-2 py-2.5 text-center">
+      <td className="w-9 px-1.5 py-2 text-center">
         <button
           type="button"
           disabled={readOnly}
