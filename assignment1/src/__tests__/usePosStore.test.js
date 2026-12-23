@@ -154,10 +154,33 @@ describe('usePosStore — stock checks & Reduce this row', () => {
     })
   })
 
-  it('reduces only the targeted row to match available stock, or 0 if other rows exceed it', () => {
+  it('merges repeated manual adds of the same primary item without overwriting edits', () => {
     const store = usePosStore.getState()
     store.addItemManual(TEA)
+    const rowId = usePosStore.getState().rowOrder[0]
+    store.updateRow(rowId, {
+      rate: '110',
+      discountType: 'amount',
+      discountValue: '5',
+      taxInclusive: true,
+    })
+
     store.addItemManual(TEA)
+
+    const state = usePosStore.getState()
+    expect(state.rowOrder).toHaveLength(1)
+    expect(state.rowsById[rowId]).toMatchObject({
+      qty: '2',
+      rate: '110',
+      discountType: 'amount',
+      discountValue: '5',
+      taxInclusive: true,
+    })
+  })
+
+  it('reduces only the targeted row to match available stock, or 0 if other rows exceed it', () => {
+    const store = usePosStore.getState()
+    store.replaceRowsBulk([TEA, TEA])
     const [r0, r1] = usePosStore.getState().rowOrder
 
     store.updateRow(r0, { qty: '15' })

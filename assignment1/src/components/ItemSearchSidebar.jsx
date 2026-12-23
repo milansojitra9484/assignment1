@@ -169,8 +169,12 @@ export function ItemSearchSidebar() {
                       </div>
                     </div>
                     <button
+                      type="button"
+                      aria-label={`Add ${item.name}`}
                       disabled={readOnly}
-                      onClick={() => addItemManual(item)} className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-500 group-hover:border-slate-900 group-hover:bg-slate-900 group-hover:text-white">
+                      onClick={() => addItemManual(item)}
+                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-slate-900 hover:bg-slate-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </div>

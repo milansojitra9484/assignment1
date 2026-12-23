@@ -26,7 +26,7 @@ beforeEach(() => {
 })
 
 describe('Phase 3: Item search sidebar', () => {
-  it('loads the first 50 catalog items and adds a fresh row on each manual click', async () => {
+  it('loads the first 50 catalog items and merges repeated manual adds into one row', async () => {
     renderSearch()
 
     await waitFor(() => {
@@ -37,13 +37,16 @@ describe('Phase 3: Item search sidebar', () => {
       'Showing 50 of 10,000 items',
     )
 
-    fireEvent.click(screen.getByText('Assam Tea'))
+    const addTeaBtn = screen.getByLabelText('Add Assam Tea')
+    fireEvent.click(addTeaBtn)
     expect(usePosStore.getState().rowOrder).toHaveLength(1)
     expect(screen.getByTestId('header-cart-count').textContent).toBe('1 item in cart')
 
-    fireEvent.click(screen.getByText('Assam Tea'))
-    expect(usePosStore.getState().rowOrder).toHaveLength(2)
-    expect(screen.getByTestId('header-cart-count').textContent).toBe('2 items in cart')
+    fireEvent.click(addTeaBtn)
+    const { rowOrder, rowsById } = usePosStore.getState()
+    expect(rowOrder).toHaveLength(1)
+    expect(rowsById[rowOrder[0]].qty).toBe('2')
+    expect(screen.getByTestId('header-cart-count').textContent).toBe('1 item in cart')
   })
 
   it('debounces rapid typing into a single searchItems call', async () => {
@@ -65,11 +68,11 @@ describe('Phase 3: Item search sidebar', () => {
 
     await waitFor(() => {
       expect(mockControl.getCallCount('searchItems')).toBe(callsAfterInitial + 1)
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 1 of 1 items',
+      )
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
     })
-    expect(screen.getByTestId('search-result-count').textContent).toBe(
-      'Showing 1 of 1 items',
-    )
-    expect(screen.getByText('Assam Tea')).not.toBeNull()
   })
 
   it('supports searching by barcode', async () => {
@@ -84,11 +87,11 @@ describe('Phase 3: Item search sidebar', () => {
     })
 
     await waitFor(() => {
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 1 of 1 items',
+      )
       expect(screen.getByText('Soft Drink')).not.toBeNull()
     })
-    expect(screen.getByTestId('search-result-count').textContent).toBe(
-      'Showing 1 of 1 items',
-    )
   })
 
   it('paginates 50 items at a time on scroll (100+ items) and ignores duplicate scroll triggers', async () => {

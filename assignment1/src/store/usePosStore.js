@@ -89,6 +89,42 @@ export function computeRemainingAmount(grandTotal, payments = []) {
   return new Decimal(diffPaise).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
 }
 
+/**
+ * Shared helper: adds a new primary-unit row or increments an existing primary-unit
+ * row for the same itemId without overwriting rate, discount, or tax mode.
+ * Items that exist only in secondary unit still get a new primary-unit row.
+ */
+function upsertPrimaryRow(state, item) {
+  if (state.readOnly) return state
+  const itemId = item.id ?? item.itemId
+  const existingPrimaryId = state.rowOrder.find((id) => {
+    const row = state.rowsById[id]
+    return row && row.itemId === itemId && row.unit === 'primary'
+  })
+
+  if (existingPrimaryId) {
+    const existing = state.rowsById[existingPrimaryId]
+    const nextQty = toNonNegativeDecimal(existing.qty).plus(1)
+    return {
+      rowsById: {
+        ...state.rowsById,
+        [existingPrimaryId]: {
+          ...existing,
+          qty: nextQty.toString(),
+        },
+      },
+      isDirty: true,
+    }
+  }
+
+  const row = makeCartRow(item, { unit: 'primary', qty: '1' })
+  return {
+    rowOrder: [...state.rowOrder, row.rowId],
+    rowsById: { ...state.rowsById, [row.rowId]: row },
+    isDirty: true,
+  }
+}
+
 export const usePosStore = create((set, get) => ({
   ...createInitialDraftState(),
 
@@ -100,56 +136,17 @@ export const usePosStore = create((set, get) => ({
   // --- Cart actions ---
 
   /**
-   * Manually adds an item as a new primary-unit row.
-   * Separate from scan commits so slow scans never overwrite manual rows.
+   * Manually adds an item from the catalog sidebar.
+   * Merges into an existing primary-unit row (incrementing qty by 1 without
+   * overwriting manual edits), or creates a new primary-unit row.
    */
-  addItemManual: (item) =>
-    set((state) => {
-      if (state.readOnly) return state
-      const row = makeCartRow(item, { unit: 'primary', qty: '1' })
-      return {
-        rowOrder: [...state.rowOrder, row.rowId],
-        rowsById: { ...state.rowsById, [row.rowId]: row },
-        isDirty: true,
-      }
-    }),
+  addItemManual: (item) => set((state) => upsertPrimaryRow(state, item)),
 
   /**
    * Commits a barcode scan against the LATEST store state.
-   * - If a row for this item already exists in primary unit, increment its qty by 1
-   *   without overwriting its rate, discount, or tax mode.
-   * - Otherwise (not in cart, or only in secondary unit), add a new primary-unit row.
+   * Uses the same merge invariant so slow scans never overwrite manual edits.
    */
-  addScannedItem: (item) =>
-    set((state) => {
-      if (state.readOnly) return state
-      const existingPrimaryId = state.rowOrder.find((id) => {
-        const row = state.rowsById[id]
-        return row && row.itemId === item.id && row.unit === 'primary'
-      })
-
-      if (existingPrimaryId) {
-        const existing = state.rowsById[existingPrimaryId]
-        const nextQty = toNonNegativeDecimal(existing.qty).plus(1)
-        return {
-          rowsById: {
-            ...state.rowsById,
-            [existingPrimaryId]: {
-              ...existing,
-              qty: nextQty.toString(),
-            },
-          },
-          isDirty: true,
-        }
-      }
-
-      const row = makeCartRow(item, { unit: 'primary', qty: '1' })
-      return {
-        rowOrder: [...state.rowOrder, row.rowId],
-        rowsById: { ...state.rowsById, [row.rowId]: row },
-        isDirty: true,
-      }
-    }),
+  addScannedItem: (item) => set((state) => upsertPrimaryRow(state, item)),
 
   /**
    * Updates ONLY the targeted row so the other 199 CartRow instances skip re-rendering.
