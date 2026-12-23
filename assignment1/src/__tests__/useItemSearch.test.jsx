@@ -1,0 +1,209 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Header } from '../components/Header.jsx'
+import { ItemSearchSidebar } from '../components/ItemSearchSidebar.jsx'
+import { mockControl } from '../api/mockApi.js'
+import { usePosStore } from '../store/usePosStore.js'
+
+const renderSearch = () =>
+  render(
+    <>
+      <Header />
+      <ItemSearchSidebar />
+    </>,
+  )
+
+const scrollToBottom = (list) => {
+  Object.defineProperty(list, 'scrollHeight', { value: 2000, configurable: true })
+  Object.defineProperty(list, 'clientHeight', { value: 500, configurable: true })
+  Object.defineProperty(list, 'scrollTop', { value: 1480, configurable: true })
+  fireEvent.scroll(list)
+}
+
+beforeEach(() => {
+  mockControl.setAllLatency(10)
+  usePosStore.getState().resetForNewBill()
+})
+
+describe('Phase 3: Item search sidebar', () => {
+  it('loads the first 50 catalog items and adds a fresh row on each manual click', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    expect(screen.getByTestId('search-result-count').textContent).toBe(
+      'Showing 50 of 10,000 items',
+    )
+
+    fireEvent.click(screen.getByText('Assam Tea'))
+    expect(usePosStore.getState().rowOrder).toHaveLength(1)
+    expect(screen.getByTestId('header-cart-count').textContent).toBe('1 item in cart')
+
+    fireEvent.click(screen.getByText('Assam Tea'))
+    expect(usePosStore.getState().rowOrder).toHaveLength(2)
+    expect(screen.getByTestId('header-cart-count').textContent).toBe('2 items in cart')
+  })
+
+  it('debounces rapid typing into a single searchItems call', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    const callsAfterInitial = mockControl.getCallCount('searchItems')
+    const input = screen.getByLabelText('Item Search')
+
+    fireEvent.change(input, { target: { value: 'A' } })
+    fireEvent.change(input, { target: { value: 'As' } })
+    fireEvent.change(input, { target: { value: 'Ass' } })
+    fireEvent.change(input, { target: { value: 'Assam' } })
+
+    expect(mockControl.getCallCount('searchItems')).toBe(callsAfterInitial)
+
+    await waitFor(() => {
+      expect(mockControl.getCallCount('searchItems')).toBe(callsAfterInitial + 1)
+    })
+    expect(screen.getByTestId('search-result-count').textContent).toBe(
+      'Showing 1 of 1 items',
+    )
+    expect(screen.getByText('Assam Tea')).not.toBeNull()
+  })
+
+  it('supports searching by barcode', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    fireEvent.change(screen.getByLabelText('Item Search'), {
+      target: { value: '2000000000028' },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('Soft Drink')).not.toBeNull()
+    })
+    expect(screen.getByTestId('search-result-count').textContent).toBe(
+      'Showing 1 of 1 items',
+    )
+  })
+
+  it('paginates 50 items at a time on scroll (100+ items) and ignores duplicate scroll triggers', async () => {
+    mockControl.setLatency('searchItems', ({ offset }) => (offset === 0 ? 10 : 80))
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 50 of 10,000 items',
+      )
+    })
+
+    const list = screen.getByTestId('search-results-list')
+    const callsBefore = mockControl.getCallCount('searchItems')
+
+    // Rapid double scroll while page 2 is in flight must trigger only 1 request
+    scrollToBottom(list)
+    scrollToBottom(list)
+    expect(mockControl.getCallCount('searchItems')).toBe(callsBefore + 1)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 100 of 10,000 items',
+      )
+    })
+
+    scrollToBottom(list)
+    await waitFor(() => {
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 150 of 10,000 items',
+      )
+    })
+  })
+
+  it('ensures the latest search always wins even when an older slow request finishes later', async () => {
+    mockControl.setLatency('searchItems', ({ query }) => {
+      if (query === 'Assam') return 500 // older, slow (resolves AFTER Basmati)
+      if (query === 'Basmati') return 20 // newer, fast
+      return 10
+    })
+
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    const input = screen.getByLabelText('Item Search')
+    fireEvent.change(input, { target: { value: 'Assam' } })
+
+    // Allow the slow "Assam" request to fire after the 250ms debounce
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300))
+    })
+
+    // Fire newer, faster "Basmati" search while "Assam" is still in flight
+    fireEvent.change(input, { target: { value: 'Basmati' } })
+
+    await waitFor(() => {
+      expect(screen.getByText('Basmati Rice')).not.toBeNull()
+    })
+
+    // Wait for the stale slow "Assam" response to arrive and confirm it is ignored
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400))
+    })
+
+    expect(screen.getByText('Basmati Rice')).not.toBeNull()
+    expect(screen.queryByText('Assam Tea')).toBeNull()
+  })
+
+  it('shows empty state when no items match the query', async () => {
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    fireEvent.change(screen.getByLabelText('Item Search'), {
+      target: { value: 'ZZZZ-NO-SUCH-ITEM' },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('No matching items')).not.toBeNull()
+    })
+  })
+
+  it('shows initial error and load-more error states and recovers on Retry', async () => {
+    mockControl.failNext('searchItems', 500)
+    renderSearch()
+
+    await waitFor(() => {
+      expect(screen.getByText('Could not load items')).not.toBeNull()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Assam Tea')).not.toBeNull()
+    })
+
+    // Now fail the second page load and retry
+    mockControl.failNext('searchItems', 500)
+    scrollToBottom(screen.getByTestId('search-results-list'))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).not.toBeNull()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('search-result-count').textContent).toBe(
+        'Showing 100 of 10,000 items',
+      )
+    })
+  })
+})
