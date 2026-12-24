@@ -414,7 +414,6 @@ updateRow: (rowId, patch) =>
           placeOfSupply: state.placeOfSupply,
           lines,
         })
-        console.log(grandTotal,":::grandTotal")
         amount = computeRemainingAmount(grandTotal, state.payments)
       }
       const nextPayment = {

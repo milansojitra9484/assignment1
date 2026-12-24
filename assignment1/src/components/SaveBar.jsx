@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
-import { AlertCircle, Loader2, Pause, RefreshCw, Save, FilePlus2 } from 'lucide-react'
+import { AlertCircle, Download, Loader2, Pause, Printer, RefreshCw, Save, FilePlus2 } from 'lucide-react'
 import { api } from '../api/mockApi.js'
 import { useBillTotals, usePosStore } from '../store/usePosStore.js'
 import { getSaveValidation } from '../lib/validation.js'
+import { buildBillHtml, printBillDocument, downloadBill } from '../lib/billExport.js'
 import { recheckAllStock } from '../hooks/useStockChecks.js'
 import { useRefreshHeldBills } from '../hooks/useHeldBills.js'
 
@@ -65,6 +66,31 @@ export function SaveBar({ onNotice, onHoldDeleteWarning }) {
       isHoldingRef.current = false
       setHolding(false)
     }
+  }
+
+  const billRows = rowOrder.map((id) => rowsById[id]).filter(Boolean)
+
+  const handlePrint = () => {
+    const html = buildBillHtml({
+      billId: activeHoldId ? undefined : undefined,
+      placeOfSupply: usePosStore.getState().placeOfSupply,
+      rows: billRows,
+      totals: billTotals,
+      payments,
+      cashReceived,
+    })
+    printBillDocument(html)
+  }
+
+  const handleDownload = () => {
+    const html = buildBillHtml({
+      placeOfSupply: usePosStore.getState().placeOfSupply,
+      rows: billRows,
+      totals: billTotals,
+      payments,
+      cashReceived,
+    })
+    downloadBill('bill.html', html, 'text/html')
   }
 
   const handleSave = async (mode) => {
@@ -209,6 +235,31 @@ export function SaveBar({ onNotice, onHoldDeleteWarning }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {!readOnly && rowOrder.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handlePrint}
+                title="Print this bill"
+                aria-label="Print bill"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                title="Download bill as HTML"
+                aria-label="Download bill"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Download</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             disabled={!canHold}

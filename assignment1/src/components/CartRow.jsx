@@ -1,11 +1,13 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import {
+  getMaxQtyForRow,
   usePosStore,
   useRowCalculation,
 } from '../store/usePosStore.js'
+import { toNonNegativeDecimal } from '../calculateBill.js'
 import { retryStockCheck } from '../hooks/useStockChecks.js'
-import { formatINR, isValidPositiveQty } from '../lib/format.js'
+import { formatINR, formatQty, isValidPositiveQty } from '../lib/format.js'
 
 /**
  * Isolated, memoized cart row.
@@ -26,6 +28,9 @@ export const CartRow = memo(function CartRow({ rowId }) {
 
   const calc = useRowCalculation(rowId)
 
+  const activeUnitLabel =
+    row.unit === 'secondary' && row.secondaryUnit ? row.secondaryUnit : row.primaryUnit
+
   if (!row || !calc) return null
 
   const qtyValid = isValidPositiveQty(row.qty)
@@ -40,11 +45,70 @@ export const CartRow = memo(function CartRow({ rowId }) {
       : row.stock
 
 
+  const [maxNotice, setMaxNotice] = useState(null)
+
   const handleQtyChange = (rawValue) => {
+    const state = usePosStore.getState()
+    const currentRow = state.rowsById[rowId]
+    if (!currentRow) return
+
+    const liveAvailable =
+      state.stockByItemId[currentRow.itemId]?.available ?? currentRow.stock
+
+    if (liveAvailable !== null && liveAvailable !== undefined) {
+      const trimmed = rawValue.trim()
+      if (trimmed !== '' && /^\d*\.?\d+$/.test(trimmed)) {
+        const entered = toNonNegativeDecimal(trimmed)
+        const maxAllowed = getMaxQtyForRow(
+          state.rowOrder,
+          state.rowsById,
+          rowId,
+          liveAvailable,
+          currentRow.unit,
+        )
+        if (maxAllowed !== null && entered.gt(maxAllowed)) {
+          const cappedStr = formatQty(maxAllowed, 4)
+          setMaxNotice(`Max: ${cappedStr} ${activeUnitLabel}`)
+          updateRow(rowId, { qty: cappedStr })
+          return
+        }
+      }
+    }
+
+    setMaxNotice(null)
     updateRow(rowId, { qty: rawValue })
   }
 
   const handleUnitChange = (nextUnit) => {
+    const state = usePosStore.getState()
+    const currentRow = state.rowsById[rowId]
+    if (!currentRow) return
+
+    const liveAvailable =
+      state.stockByItemId[currentRow.itemId]?.available ?? currentRow.stock
+
+    if (liveAvailable !== null && liveAvailable !== undefined) {
+      const maxAllowed = getMaxQtyForRow(
+        state.rowOrder,
+        state.rowsById,
+        rowId,
+        liveAvailable,
+        nextUnit,
+      )
+      const currentQty = toNonNegativeDecimal(currentRow.qty)
+      if (maxAllowed !== null && currentQty.gt(maxAllowed)) {
+        const cappedStr = formatQty(maxAllowed, 4)
+        const nextLabel =
+          nextUnit === 'secondary' && currentRow.secondaryUnit
+            ? currentRow.secondaryUnit
+            : currentRow.primaryUnit
+        setMaxNotice(`Max: ${cappedStr} ${nextLabel}`)
+        updateRow(rowId, { unit: nextUnit, qty: cappedStr })
+        return
+      }
+    }
+
+    setMaxNotice(null)
     updateRow(rowId, { unit: nextUnit })
   }
 
@@ -156,9 +220,14 @@ export const CartRow = memo(function CartRow({ rowId }) {
             Invalid (counts as 0)
           </p>
         )}
+        {qtyValid && maxNotice && (
+          <p className="mt-0.5 text-[10px] font-medium leading-tight text-amber-700">
+            {maxNotice}
+          </p>
+        )}
       </td>
 
-      {/* Unit — dynamically converts rate & clamps qty if exceeding stock */}
+      {/* Unit — clamps qty if exceeding stock on switch */}
       <td className="w-[82px] px-1.5 py-2">
         {row.secondaryUnit ? (
           <select
@@ -184,9 +253,9 @@ export const CartRow = memo(function CartRow({ rowId }) {
           type="text"
           inputMode="decimal"
           aria-label={`Rate for ${row.name}`}
+          disabled={readOnly}
           value={row.rate}
-          readOnly={true}
-          disabled={true}
+          onChange={(e) => updateRow(rowId, { rate: e.target.value })}
           className="w-[68px] rounded border border-slate-300 px-1.5 py-1 text-right text-xs tabular-nums focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:bg-slate-100"
         />
       </td>

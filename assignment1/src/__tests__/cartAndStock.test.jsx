@@ -203,7 +203,7 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     expect(usePosStore.getState().stockByItemId[DRINK.id].status).toBe('insufficient')
   })
 
-  it('does not auto-cap typed quantity or unit switches at available stock (primary & secondary)', async () => {
+  it('caps typed quantity and unit switches at available stock (primary & secondary)', async () => {
     // Assam Tea has 20 Box stock in mockApi (1 Box = 12 Pcs -> 240 Pcs max)
     usePosStore.getState().addItemManual({ ...TEA, stock: 20 })
     render(<Harness debounceMs={0} />)
@@ -215,23 +215,23 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     const qtyInput = screen.getByLabelText('Quantity for Assam Tea')
     const unitSelect = screen.getByLabelText('Unit for Assam Tea')
 
-    // Typing 25 Box is NOT capped — stays 25 (insufficient shown via badge)
+    // Typing 25 Box caps to 20 Box
     fireEvent.change(qtyInput, { target: { value: '25' } })
-    expect(qtyInput.value).toBe('25')
-    expect(screen.queryByText(/Max:/)).toBeNull()
+    expect(qtyInput.value).toBe('20')
+    expect(screen.getByText('Max: 20 Box')).not.toBeNull()
 
-    // Switch to Pcs: typing 300 is NOT capped — stays 300
+    // Switch to Pcs: typing 300 caps to 240 Pcs
     fireEvent.change(unitSelect, { target: { value: 'secondary' } })
     fireEvent.change(qtyInput, { target: { value: '300' } })
-    expect(qtyInput.value).toBe('300')
-    expect(screen.queryByText(/Max:/)).toBeNull()
+    expect(qtyInput.value).toBe('240')
+    expect(screen.getByText('Max: 240 Pcs')).not.toBeNull()
 
-    // Switching back from Pcs -> Box is NOT capped — stays 300
+    // Switching back from 240 Pcs -> Box caps to 20 Box
     fireEvent.change(unitSelect, { target: { value: 'primary' } })
-    expect(qtyInput.value).toBe('300')
+    expect(qtyInput.value).toBe('20')
   })
 
-  it('does not auto-cap multi-row typed quantity so combined primary stock never exceeds available', async () => {
+  it('caps multi-row typed quantity so combined primary stock never exceeds available', async () => {
     usePosStore.getState().replaceRowsBulk([
       { ...TEA, stock: 20 },
       { ...TEA, stock: 20 },
@@ -246,9 +246,9 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     })
 
     const qtyInputs = screen.getAllByLabelText('Quantity for Assam Tea')
-    // Row 0 already uses 15 -> typing 10 in row 1 stays 10 (no auto-cap)
+    // Row 0 already uses 15 -> typing 10 in row 1 caps row 1 to 5
     fireEvent.change(qtyInputs[1], { target: { value: '10' } })
-    expect(usePosStore.getState().rowsById[r1].qty).toBe('10')
+    expect(usePosStore.getState().rowsById[r1].qty).toBe('5')
     expect(usePosStore.getState().rowsById[r0].qty).toBe('15')
   })
 
