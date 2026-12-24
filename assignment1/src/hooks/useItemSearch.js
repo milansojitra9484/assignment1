@@ -44,7 +44,6 @@ export function useItemSearch({
           limit: pageSize,
         })
         if (!mountedRef.current || requestId !== latestSearchIdRef.current) return
-
         const nextItems = res?.items ?? []
         setItems(nextItems)
         setTotal(res?.total ?? nextItems.length)

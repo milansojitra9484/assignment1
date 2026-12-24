@@ -199,10 +199,6 @@ updateRow: (rowId, patch) =>
     if (!existing) return state
 
     const nextUnit = patch.unit ?? existing.unit
-    const unitChanged = patch.unit !== undefined && patch.unit !== existing.unit
-    const conversion = toNonNegativeDecimal(
-      patch.conversion ?? existing.conversion
-    )
 
     let nextPrimaryRate =
       existing.primaryRate !== undefined
@@ -215,19 +211,6 @@ updateRow: (rowId, patch) =>
     }
 
     let resolvedRate = patch.rate !== undefined ? String(patch.rate) : existing.rate
-    if (unitChanged && patch.rate === undefined && conversion.gt(1)) {
-      const basePrimary = toNonNegativeDecimal(nextPrimaryRate)
-      if (nextUnit === 'secondary') {
-        resolvedRate = basePrimary
-          .div(conversion)
-          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-          .toString()
-      } else {
-        resolvedRate = basePrimary
-          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-          .toString()
-      }
-    }
 
     const updated = {
       ...existing,
@@ -240,18 +223,18 @@ updateRow: (rowId, patch) =>
 
     // Discount validation
     const discountType = updated.discountType
-    const discountValue = toNonNegativeDecimal(updated.discountValue)
+    const discountValueRaw = updated.discountValue
     const originalRate = toNonNegativeDecimal(updated.rate)
 
-    if (discountType === 'percent') {
-      // Maximum discount is 100%.
+    if (discountType === 'percent' && discountValueRaw !== '' && discountValueRaw !== undefined) {
+      const discountValue = toNonNegativeDecimal(updated.discountValue)
       updated.discountValue = discountValue.gt(100)
         ? '100'
         : discountValue.toString()
     }
 
-    if (discountType === 'amount') {
-      // Discount cannot exceed the original unit price.
+    if (discountType === 'amount' && discountValueRaw !== '' && discountValueRaw !== undefined) {
+      const discountValue = toNonNegativeDecimal(updated.discountValue)
       updated.discountValue = discountValue.gt(originalRate)
         ? originalRate.toString()
         : discountValue.toString()
@@ -431,6 +414,7 @@ updateRow: (rowId, patch) =>
           placeOfSupply: state.placeOfSupply,
           lines,
         })
+        console.log(grandTotal,":::grandTotal")
         amount = computeRemainingAmount(grandTotal, state.payments)
       }
       const nextPayment = {
@@ -525,12 +509,14 @@ updateRow: (rowId, patch) =>
             conversion: rawRow.conversion,
             gstRate: rawRow.gstRate,
             cessPerPrimary: rawRow.cessPerPrimary,
+            stock: rawRow.stock,
           },
           {
             rowId,
             unit: rawRow.unit ?? 'primary',
             qty: rawRow.qty ?? '1',
             rate: rawRow.rate ?? '0',
+            primaryRate: rawRow.primaryRate ?? rawRow.rate ?? '0',
             discountType: rawRow.discountType ?? null,
             discountValue: rawRow.discountValue ?? '0',
             taxInclusive: Boolean(rawRow.taxInclusive ?? false),
@@ -548,7 +534,7 @@ updateRow: (rowId, patch) =>
         payments: payments.map((p) => ({
           id: p.id ?? createId('pay'),
           mode: p.mode ?? 'cash',
-          amount: String(p.amount ?? '0'),
+          amount: String(p.amount ?? null),
           amountTouched: Boolean(p.amountTouched ?? true),
         })),
         cashReceived: String(cashReceived ?? ''),

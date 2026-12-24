@@ -62,7 +62,7 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     expect(screen.queryByText(/CGST:/)).toBeNull()
   })
 
-  it('converts rate dynamically on unit switch and recalculates GST, cess, and totals immediately', async () => {
+  it('keeps rate unchanged on unit switch and recalculates GST, cess, and totals immediately', async () => {
     // Assam Tea: 1 Box = 12 Pcs, ₹120/Box -> ₹10/Pcs, GST 5%
     usePosStore.getState().addItemManual(TEA)
     render(<Harness />)
@@ -76,10 +76,10 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     const teaRowId = usePosStore.getState().rowOrder[0]
     expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
       unit: 'secondary',
-      rate: '10',
+      rate: '120',
     })
-    expect(screen.getByTestId('cart-row-ITM-0001').textContent).toContain('₹10.50')
-    expect(screen.getByTestId('bill-grand-total').textContent).toBe('₹11')
+    expect(screen.getByTestId('cart-row-ITM-0001').textContent).toContain('₹126.00')
+    expect(screen.getByTestId('bill-grand-total').textContent).toBe('₹126')
 
     // Pcs -> Box: rate restores to 120, grand total returns to 126
     fireEvent.change(teaUnit, { target: { value: 'primary' } })
@@ -99,7 +99,7 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     const drinkRowId = usePosStore.getState().rowOrder[1]
     expect(usePosStore.getState().rowsById[drinkRowId]).toMatchObject({
       unit: 'secondary',
-      rate: '40',
+      rate: '960',
     })
     expect(screen.getByTestId('cart-row-ITM-0002').textContent).toContain('₹0.50')
   })
@@ -203,7 +203,7 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     expect(usePosStore.getState().stockByItemId[DRINK.id].status).toBe('insufficient')
   })
 
-  it('caps typed quantity and unit switches at available stock (primary & secondary)', async () => {
+  it('does not auto-cap typed quantity or unit switches at available stock (primary & secondary)', async () => {
     // Assam Tea has 20 Box stock in mockApi (1 Box = 12 Pcs -> 240 Pcs max)
     usePosStore.getState().addItemManual({ ...TEA, stock: 20 })
     render(<Harness debounceMs={0} />)
@@ -215,23 +215,23 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     const qtyInput = screen.getByLabelText('Quantity for Assam Tea')
     const unitSelect = screen.getByLabelText('Unit for Assam Tea')
 
-    // Typing 25 Box caps to 20 Box
+    // Typing 25 Box is NOT capped — stays 25 (insufficient shown via badge)
     fireEvent.change(qtyInput, { target: { value: '25' } })
-    expect(qtyInput.value).toBe('20')
-    expect(screen.getByText('Max: 20 Box')).not.toBeNull()
+    expect(qtyInput.value).toBe('25')
+    expect(screen.queryByText(/Max:/)).toBeNull()
 
-    // Switch to Pcs: typing 300 caps to 240 Pcs
+    // Switch to Pcs: typing 300 is NOT capped — stays 300
     fireEvent.change(unitSelect, { target: { value: 'secondary' } })
     fireEvent.change(qtyInput, { target: { value: '300' } })
-    expect(qtyInput.value).toBe('240')
-    expect(screen.getByText('Max: 240 Pcs')).not.toBeNull()
+    expect(qtyInput.value).toBe('300')
+    expect(screen.queryByText(/Max:/)).toBeNull()
 
-    // Switching back from 240 Pcs -> Box caps to 20 Box
+    // Switching back from Pcs -> Box is NOT capped — stays 300
     fireEvent.change(unitSelect, { target: { value: 'primary' } })
-    expect(qtyInput.value).toBe('20')
+    expect(qtyInput.value).toBe('300')
   })
 
-  it('caps multi-row typed quantity so combined primary stock never exceeds available', async () => {
+  it('does not auto-cap multi-row typed quantity so combined primary stock never exceeds available', async () => {
     usePosStore.getState().replaceRowsBulk([
       { ...TEA, stock: 20 },
       { ...TEA, stock: 20 },
@@ -246,9 +246,9 @@ describe('Phase 5: Cart UI, Place of Supply & Stock Checks', () => {
     })
 
     const qtyInputs = screen.getAllByLabelText('Quantity for Assam Tea')
-    // Row 0 already uses 15 -> typing 10 in row 1 caps row 1 to 5
+    // Row 0 already uses 15 -> typing 10 in row 1 stays 10 (no auto-cap)
     fireEvent.change(qtyInputs[1], { target: { value: '10' } })
-    expect(usePosStore.getState().rowsById[r1].qty).toBe('5')
+    expect(usePosStore.getState().rowsById[r1].qty).toBe('10')
     expect(usePosStore.getState().rowsById[r0].qty).toBe('15')
   })
 

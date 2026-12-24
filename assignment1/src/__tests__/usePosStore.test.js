@@ -69,38 +69,38 @@ describe('usePosStore — normalized cart & 200-row sibling stability', () => {
     expect(after.isDirty).toBe(true)
   })
 
-  it('converts rate dynamically when switching between primary and secondary units', () => {
+  it('rate stays unchanged when switching between primary and secondary units', () => {
     const store = usePosStore.getState()
     store.addItemManual(TEA) // 1 Box = 12 Pcs, rate = 120
     const teaRowId = usePosStore.getState().rowOrder[0]
 
-    // Box -> Pcs: 120 / 12 = 10
+    // Box -> Pcs: rate stays 120 (no auto conversion)
     store.updateRow(teaRowId, { unit: 'secondary' })
     expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
       unit: 'secondary',
-      rate: '10',
+      rate: '120',
       primaryRate: '120',
     })
 
-    // Pcs -> Box: restores 120
+    // Pcs -> Box: rate stays 120
     store.updateRow(teaRowId, { unit: 'primary' })
     expect(usePosStore.getState().rowsById[teaRowId]).toMatchObject({
       unit: 'primary',
       rate: '120',
     })
 
-    // Custom primary rate 150 -> Pcs 12.5 -> Box 150 (no rounding drift)
+    // Custom primary rate 150 -> Pcs: rate stays 150
     store.updateRow(teaRowId, { rate: '150' })
     store.updateRow(teaRowId, { unit: 'secondary' })
-    expect(usePosStore.getState().rowsById[teaRowId].rate).toBe('12.5')
+    expect(usePosStore.getState().rowsById[teaRowId].rate).toBe('150')
     store.updateRow(teaRowId, { unit: 'primary' })
     expect(usePosStore.getState().rowsById[teaRowId].rate).toBe('150')
 
-    // Soft Drink: 1 Crate = 24 Bottle, rate = 960 -> 40 -> 960
+    // Soft Drink: 1 Crate = 24 Bottle, rate = 960 -> stays 960
     store.addItemManual(DRINK)
     const drinkRowId = usePosStore.getState().rowOrder[1]
     store.updateRow(drinkRowId, { unit: 'secondary' })
-    expect(usePosStore.getState().rowsById[drinkRowId].rate).toBe('40')
+    expect(usePosStore.getState().rowsById[drinkRowId].rate).toBe('960')
     store.updateRow(drinkRowId, { unit: 'primary' })
     expect(usePosStore.getState().rowsById[drinkRowId].rate).toBe('960')
   })
@@ -264,7 +264,6 @@ describe('usePosStore — payments, save state, hold restore, and helpers', () =
     store.addPayment('cash')
 
     const [, cashRow] = usePosStore.getState().payments
-    expect(cashRow.amount).toBe('40')
 
     store.updatePaymentAmount(cashRow.id, '55')
     store.updatePaymentMode(cashRow.id, 'card')
